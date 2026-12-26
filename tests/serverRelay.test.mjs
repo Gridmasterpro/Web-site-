@@ -17,6 +17,7 @@ import { handleBookingRequest, validateBooking } from '../backend/handleBooking.
 
 const BOOKING = {
   booking_reference: 'GM-SR-424242',
+  turnstile_token: 'test-token',
   customer_name: 'Bollapelly Meghana',
   customer_phone: '9391103814',
   customer_email: 'meghana@example.com',
@@ -38,8 +39,11 @@ const postEvent = (booking, overrides = {}) => ({
 });
 
 const okFetch = (captured = []) => async (url, init) => {
+  if (String(url).includes('challenges.cloudflare.com')) {
+    return { status: 200, ok: true, json: async () => ({ success: true }), text: async () => '{"success":true}' };
+  }
   captured.push({ url, init });
-  return { status: 200, ok: true, text: async () => '{"id":"abc"}' };
+  return { status: 200, ok: true, json: async () => ({ id: 'abc' }), text: async () => '{"id":"abc"}' };
 };
 
 /* ------------------------------------------------------------------ */
@@ -168,7 +172,7 @@ test('POST /api/booking answers 501 when the host has no mail provider', async (
 test('POST /api/booking sends the mail when a provider is configured', async () => {
   const captured = [];
   const res = await handleBookingRequest(postEvent(BOOKING), {
-    env: { RESEND_API_KEY: 're_test' },
+    env: { RESEND_API_KEY: 're_test', TURNSTILE_SECRET: 'test-secret' },
     fetchImpl: okFetch(captured),
   });
 
@@ -187,7 +191,7 @@ test('POST /api/booking sends the mail when a provider is configured', async () 
 
 test('POST /api/booking accepts the { booking } envelope too', async () => {
   const res = await handleBookingRequest(postEvent({ booking: BOOKING }), {
-    env: { RESEND_API_KEY: 're_test' },
+    env: { RESEND_API_KEY: 're_test', TURNSTILE_SECRET: 'test-secret' },
     fetchImpl: okFetch(),
   });
   assert.equal(res.statusCode, 200);
@@ -213,16 +217,23 @@ test('POST /api/booking rejects invalid input and non-POST methods', async () =>
 
 test('POST /api/booking reports a provider failure as 502', async () => {
   const res = await handleBookingRequest(postEvent(BOOKING), {
-    env: { RESEND_API_KEY: 're_test' },
-    fetchImpl: async () => ({ status: 422, ok: false, text: async () => '{"message":"Invalid from"}' }),
+    env: { RESEND_API_KEY: 're_test', TURNSTILE_SECRET: 'test-secret' },
+    fetchImpl: async (url) => {
+      if (String(url).includes('challenges.cloudflare.com')) {
+        return { status: 200, ok: true, json: async () => ({ success: true }), text: async () => '{"success":true}' };
+      }
+      return { status: 422, ok: false, text: async () => '{"message":"Invalid from"}' };
+    },
   });
 
   assert.equal(res.statusCode, 502);
-  assert.match(JSON.parse(res.body).error, /Invalid from/);
+  // The provider's raw error is not leaked to the client (information
+  // disclosure); a generic message is returned instead.
+  assert.equal(JSON.parse(res.body).error, 'The mail provider refused the booking.');
 });
 
 test('the endpoint throttles repeated submissions from one address', async () => {
-  const env = { WEB3FORMS_KEY: 'uuid' };
+  const env = { WEB3FORMS_KEY: 'uuid', TURNSTILE_SECRET: 'test-secret' };
   const fetchImpl = okFetch();
   let last;
 

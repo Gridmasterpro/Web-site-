@@ -12,6 +12,7 @@ import { handleBookingRequest } from '../backend/handleBooking.mjs';
 
 const BOOKING = {
   booking_reference: 'GM-SR-555555',
+  turnstile_token: 'test-token',
   customer_name: 'Bollapelly Meghana',
   customer_phone: '9391103814',
   customer_email: 'meghana@example.com',
@@ -29,6 +30,13 @@ const postEvent = (booking, overrides = {}) => ({
   ...overrides,
 });
 
+const captchaFetch = (impl) => async (url, init) => {
+  if (String(url).includes('challenges.cloudflare.com')) {
+    return { ok: true, status: 200, json: async () => ({ success: true }), text: async () => '{"success":true}' };
+  }
+  return impl(url, init);
+};
+
 test('sheetLoggingConfigured reflects GOOGLE_SHEETS_WEBHOOK_URL', () => {
   assert.equal(sheetLoggingConfigured({}), false);
   assert.equal(sheetLoggingConfigured({ GOOGLE_SHEETS_WEBHOOK_URL: '' }), false);
@@ -43,7 +51,25 @@ test('bookingToRow maps every tracked customer field, including the address', ()
   assert.equal(row.property_location, 'Jayashankar Bhupalapally');
   assert.equal(row.booking_reference, 'GM-SR-555555');
   assert.equal(row.timestamp, '2026-10-01T00:00:00.000Z');
-  assert.equal(row.source_ip, '203.0.113.21');
+  // The raw IP is pseudonymised before it reaches the sheet (privacy).
+  assert.equal(row.source_ip, `ip:${fingerprint('203.0.113.21')}`);
+  assert.ok(!row.source_ip.includes('203.0.113.21'));
+});
+
+test('bookingToRow neutralises spreadsheet formula injection', () => {
+  const row = bookingToRow({
+    customer_name: '=HYPERLINK("https://evil.example/phish","click")',
+    customer_phone: '+919391103814',
+    customer_email: 'meghana@example.com',
+    property_location: '@mention',
+    notes: '=cmd|\' /C calc\'!A0',
+  });
+  assert.equal(row.customer_name, '\'=HYPERLINK("https://evil.example/phish","click")');
+  assert.equal(row.customer_phone, "'+919391103814");
+  assert.equal(row.property_location, "'@mention");
+  assert.equal(row.notes, "'=cmd|' /C calc'!A0");
+  // Ordinary values pass through untouched.
+  assert.equal(row.customer_email, 'meghana@example.com');
 });
 
 test('logBookingToSheet is a silent no-op without GOOGLE_SHEETS_WEBHOOK_URL', async () => {
@@ -68,7 +94,7 @@ test('logBookingToSheet posts the row to the configured webhook', async () => {
     env: { GOOGLE_SHEETS_WEBHOOK_URL: 'https://script.google.com/macros/s/abc/exec', GOOGLE_SHEETS_SECRET: 'shh' },
     fetchImpl: async (url, init) => {
       captured.push({ url, init });
-      return { ok: true, status: 200, text: async () => 'OK' };
+      return { ok: true, status: 200, text: async () => '{"ok":true,"rowNumber":7}' };
     },
   });
 
@@ -100,11 +126,11 @@ test('logBookingToSheet never throws when the webhook fails', async () => {
 test('a booking is logged to the sheet even when no mail provider is configured', async () => {
   const sheetCalls = [];
   const res = await handleBookingRequest(postEvent(BOOKING), {
-    env: { GOOGLE_SHEETS_WEBHOOK_URL: 'https://script.google.com/macros/s/abc/exec' },
-    fetchImpl: async (url) => {
+    env: { GOOGLE_SHEETS_WEBHOOK_URL: 'https://script.google.com/macros/s/abc/exec', TURNSTILE_SECRET: 'test-secret' },
+    fetchImpl: captchaFetch(async (url) => {
       sheetCalls.push(url);
-      return { ok: true, status: 200, text: async () => 'OK' };
-    },
+      return { ok: true, status: 200, text: async () => '{"ok":true,"rowNumber":7}' };
+    }),
   });
 
   // The existing contract is untouched: still 501/configured:false so the
@@ -120,11 +146,14 @@ test('a booking is logged to the sheet even when no mail provider is configured'
 test('a booking is logged to the sheet alongside a successful e-mail send', async () => {
   const urls = [];
   const res = await handleBookingRequest(postEvent(BOOKING), {
-    env: { RESEND_API_KEY: 're_test', GOOGLE_SHEETS_WEBHOOK_URL: 'https://script.google.com/macros/s/abc/exec' },
-    fetchImpl: async (url) => {
+    env: { RESEND_API_KEY: 're_test', GOOGLE_SHEETS_WEBHOOK_URL: 'https://script.google.com/macros/s/abc/exec', TURNSTILE_SECRET: 'test-secret' },
+    fetchImpl: captchaFetch(async (url) => {
       urls.push(url);
+      if (String(url).includes('script.google.com')) {
+        return { ok: true, status: 200, text: async () => '{"ok":true,"rowNumber":7}' };
+      }
       return { ok: true, status: 200, text: async () => '{"id":"abc"}' };
-    },
+    }),
   });
 
   assert.equal(res.statusCode, 200);
@@ -137,11 +166,11 @@ test('a booking is logged to the sheet alongside a successful e-mail send', asyn
 
 test('a failed sheet webhook never breaks the booking response', async () => {
   const res = await handleBookingRequest(postEvent(BOOKING), {
-    env: { RESEND_API_KEY: 're_test', GOOGLE_SHEETS_WEBHOOK_URL: 'https://script.google.com/macros/s/abc/exec' },
-    fetchImpl: async (url) => {
+    env: { RESEND_API_KEY: 're_test', GOOGLE_SHEETS_WEBHOOK_URL: 'https://script.google.com/macros/s/abc/exec', TURNSTILE_SECRET: 'test-secret' },
+    fetchImpl: captchaFetch(async (url) => {
       if (url.includes('script.google.com')) throw new Error('sheet is down');
       return { ok: true, status: 200, text: async () => '{"id":"abc"}' };
-    },
+    }),
   });
 
   assert.equal(res.statusCode, 200);
@@ -152,8 +181,8 @@ test('a failed sheet webhook never breaks the booking response', async () => {
 
 test('without GOOGLE_SHEETS_WEBHOOK_URL the booking flow is byte-for-byte unchanged apart from `logged:false`', async () => {
   const res = await handleBookingRequest(postEvent(BOOKING), {
-    env: { RESEND_API_KEY: 're_test' },
-    fetchImpl: async () => ({ ok: true, status: 200, text: async () => '{"id":"abc"}' }),
+    env: { RESEND_API_KEY: 're_test', TURNSTILE_SECRET: 'test-secret' },
+    fetchImpl: captchaFetch(async () => ({ ok: true, status: 200, text: async () => '{"id":"abc"}' })),
   });
   const body = JSON.parse(res.body);
   assert.equal(res.statusCode, 200);
@@ -220,6 +249,12 @@ test('an explicit ok:true from the script is a success', async () => {
   assert.equal(result.ok, true);
 });
 
+test('a plain HTTP 200 is not treated as a confirmed sheet write', () => {
+  const verdict = interpretSheetResponse(200, 'OK');
+  assert.equal(verdict.ok, false);
+  assert.match(verdict.reason, /did not confirm/i);
+});
+
 test('a /dev URL is rejected up front instead of timing out', async () => {
   let called = 0;
   const result = await logBookingToSheet({
@@ -264,7 +299,11 @@ test('a transient 5xx is retried once', async () => {
 test('the webhook URL is redacted and the secret is never exposed', () => {
   const redacted = redactWebhookUrl(EXEC);
   assert.ok(!redacted.includes('AKfycbxDEMO1234567890'));
-  const config = describeConfiguration({ GOOGLE_SHEETS_WEBHOOK_URL: EXEC, GOOGLE_SHEETS_SECRET: 'super-secret' });
+  const env = { GOOGLE_SHEETS_WEBHOOK_URL: EXEC, GOOGLE_SHEETS_SECRET: 'super-secret' };
+  const publicConfig = describeConfiguration(env);
+  assert.equal(publicConfig.sheetLogging.GOOGLE_SHEETS_SECRET.fingerprint, undefined);
+  assert.equal(publicConfig.sheetLogging.GOOGLE_SHEETS_WEBHOOK_URL.value, undefined);
+  const config = describeConfiguration(env, { exposeSensitive: true });
   const serialised = JSON.stringify(config);
   assert.ok(!serialised.includes('super-secret'));
   assert.equal(config.sheetLogging.GOOGLE_SHEETS_SECRET.fingerprint, fingerprint('super-secret'));
@@ -304,9 +343,9 @@ test('health endpoint flags a host with no webhook configured', async () => {
 
 test('health endpoint reports a healthy pipeline after a successful self-test', async () => {
   const res = await handleBookingHealthRequest(
-    { httpMethod: 'GET', queryStringParameters: { selftest: '1' } },
+    { httpMethod: 'GET', queryStringParameters: { selftest: '1', key: 'health-key' } },
     {
-      env: { GOOGLE_SHEETS_WEBHOOK_URL: EXEC, GOOGLE_SHEETS_SECRET: 'shh' },
+      env: { GOOGLE_SHEETS_WEBHOOK_URL: EXEC, GOOGLE_SHEETS_SECRET: 'shh', HEALTH_CHECK_KEY: 'health-key' },
       fetchImpl: async () => ({
         ok: true,
         status: 200,
@@ -331,11 +370,14 @@ test('summarise explains a mismatched secret in plain English', () => {
 /* ------------------------------------------------------------------ */
 
 test('health endpoint reports the mail relay, its addresses and a masked key', () => {
-  const config = describeConfiguration({
-    BREVO_API_KEY: 'xkeysib-secret-1234',
-    MAIL_FROM: 'Grid Master Solar Systems <contactgridmaster@gmail.com>',
-    MAIL_TO: 'contactgridmaster@gmail.com',
-  });
+  const config = describeConfiguration(
+    {
+      BREVO_API_KEY: 'xkeysib-secret-1234',
+      MAIL_FROM: 'Grid Master Solar Systems <contactgridmaster@gmail.com>',
+      MAIL_TO: 'contactgridmaster@gmail.com',
+    },
+    { exposeSensitive: true }
+  );
 
   assert.equal(config.mailRelay.configured, true);
   assert.equal(config.mailRelay.provider, 'brevo');
@@ -350,8 +392,10 @@ test('health endpoint reports the mail relay, its addresses and a masked key', (
 });
 
 test('health endpoint says "none" when no mail provider is configured', () => {
-  const config = describeConfiguration({});
-  assert.equal(config.mailRelay.configured, false);
+  const publicConfig = describeConfiguration({});
+  assert.equal(publicConfig.mailRelay.configured, false);
+  assert.equal(publicConfig.mailRelay.provider, undefined);
+  const config = describeConfiguration({}, { exposeSensitive: true });
   assert.equal(config.mailRelay.provider, 'none');
   assert.equal(config.mailRelay.providerKey.set, false);
 });
@@ -390,11 +434,26 @@ test('mailtest is skipped honestly for providers without a read-only check', asy
 
 test('health endpoint reports which deployment and commit is answering', async () => {
   const res = await handleBookingHealthRequest(
-    { httpMethod: 'GET' },
-    { env: { VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_SHA: 'abcdef1234567890' } }
+    { httpMethod: 'GET', queryStringParameters: { key: 'health-key' } },
+    { env: { VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_SHA: 'abcdef1234567890', HEALTH_CHECK_KEY: 'health-key' } }
   );
   const body = JSON.parse(res.body);
   assert.deepEqual(body.deployment, { environment: 'preview', commit: 'abcdef1' });
+});
+
+test('health endpoint hides sensitive details and blocks actions without the key', async () => {
+  const res = await handleBookingHealthRequest(
+    { httpMethod: 'GET', queryStringParameters: { selftest: '1', sendtest: '1' } },
+    { env: { VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_SHA: 'abcdef1234567890', HEALTH_CHECK_KEY: 'health-key' } }
+  );
+  const body = JSON.parse(res.body);
+  // No deployment details, no key tail/length, and the action flags are refused.
+  assert.deepEqual(body.deployment, {});
+  assert.equal(body.configuration.mailRelay.providerKey, undefined);
+  assert.equal(body.selftest.attempted, false);
+  assert.match(body.selftest.reason, /HEALTH_CHECK_KEY/);
+  assert.equal(body.sendtest.attempted, false);
+  assert.match(body.sendtest.reason, /HEALTH_CHECK_KEY/);
 });
 
 test('mailtest gives the exact fix when Brevo blocks a valid key by IP', async () => {
@@ -436,8 +495,8 @@ test('sendtest sends one sample booking mail to the company inbox and reports su
     return { ok: true, status: 201, text: async () => '{"messageId":"<ok>"}' };
   };
   const res = await handleBookingHealthRequest(
-    { httpMethod: 'GET', queryStringParameters: { sendtest: '1' } },
-    { env: { BREVO_API_KEY: 'xkeysib-sendtest-ok' }, fetchImpl: fetchMock }
+    { httpMethod: 'GET', queryStringParameters: { sendtest: '1', key: 'health-key' } },
+    { env: { BREVO_API_KEY: 'xkeysib-sendtest-ok', HEALTH_CHECK_KEY: 'health-key' }, fetchImpl: fetchMock }
   );
   const body = JSON.parse(res.body);
   assert.equal(body.sendtest.ok, true);
@@ -455,8 +514,11 @@ test('sendtest explains when Brevo accepts reads but refuses the send by IP', as
     text: async () => '{"message":"We have detected you are using an unrecognised IP address 203.0.113.9","code":"unauthorized"}',
   });
   const res = await handleBookingHealthRequest(
-    { httpMethod: 'GET', queryStringParameters: { sendtest: '1' } },
-    { env: { BREVO_API_KEY: 'xkeysib-sendtest-ipgate' }, fetchImpl: fetchMock }
+    { httpMethod: 'GET', queryStringParameters: { sendtest: '1', key: 'health-key' } },
+    {
+      env: { BREVO_API_KEY: 'xkeysib-sendtest-ipgate', HEALTH_CHECK_KEY: 'health-key' },
+      fetchImpl: fetchMock,
+    }
   );
   const body = JSON.parse(res.body);
   assert.equal(body.sendtest.ok, false);
@@ -481,9 +543,9 @@ test('fulltest exercises all four booking stages (PDF, sheet write, both mails) 
     return { ok: true, status: 201, text: async () => '{"messageId":"<ok>"}' };
   };
   const res = await handleBookingHealthRequest(
-    { httpMethod: 'GET', queryStringParameters: { fulltest: '1' } },
+    { httpMethod: 'GET', queryStringParameters: { fulltest: '1', key: 'health-key' } },
     {
-      env: { BREVO_API_KEY: 'xkeysib-fulltest', GOOGLE_SHEETS_WEBHOOK_URL: 'https://script.google.com/macros/s/AID/exec', GOOGLE_SHEETS_SECRET: 's' },
+      env: { BREVO_API_KEY: 'xkeysib-fulltest', GOOGLE_SHEETS_WEBHOOK_URL: 'https://script.google.com/macros/s/AID/exec', GOOGLE_SHEETS_SECRET: 's', HEALTH_CHECK_KEY: 'health-key' },
       fetchImpl: fetchMock,
     }
   );
@@ -504,9 +566,9 @@ test('fulltest pinpoints the failing stage without blaming the healthy ones', as
     return { ok: true, status: 201, text: async () => '{"messageId":"<ok>"}' };
   };
   const res = await handleBookingHealthRequest(
-    { httpMethod: 'GET', queryStringParameters: { fulltest: '1' } },
+    { httpMethod: 'GET', queryStringParameters: { fulltest: '1', key: 'health-key' } },
     {
-      env: { BREVO_API_KEY: 'xkeysib-fulltest', GOOGLE_SHEETS_WEBHOOK_URL: 'https://script.google.com/macros/s/AID/exec', GOOGLE_SHEETS_SECRET: 's' },
+      env: { BREVO_API_KEY: 'xkeysib-fulltest', GOOGLE_SHEETS_WEBHOOK_URL: 'https://script.google.com/macros/s/AID/exec', GOOGLE_SHEETS_SECRET: 's', HEALTH_CHECK_KEY: 'health-key' },
       fetchImpl: fetchMock,
     }
   );

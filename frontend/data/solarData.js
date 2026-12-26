@@ -1,25 +1,27 @@
-// High-definition, verified solar photos and CAD visualization assets
+// High-definition, verified solar photos and CAD visualization assets.
+// These are self-hosted under public/site-assets/images so the page does not
+// depend on a third-party image origin (or require fragile image SRI hashes).
 export const IMAGES = {
   // Real high-resolution equipment photos
-  solarPanel: "https://images.unsplash.com/photo-1545208942-e1c9c916524b?auto=format&fit=crop&w=800&q=80",
-  solarInverter: "https://images.unsplash.com/photo-1558442074-3c19857bc1dc?auto=format&fit=crop&w=800&q=80",
-  batteryVault: "https://images.unsplash.com/photo-1617788138017-80ad40651399?auto=format&fit=crop&w=800&q=80",
-  batteryWall: "https://images.unsplash.com/photo-1569012871812-f38ee64cd54c?auto=format&fit=crop&w=800&q=80",
-  solarRacking: "https://images.unsplash.com/photo-1559302504-64aae6ca6b6d?auto=format&fit=crop&w=800&q=80",
-  
+  solarPanel: "/site-assets/images/solarPanel.jpg",
+  solarInverter: "/site-assets/images/solarInverter.jpg",
+  batteryVault: "/site-assets/images/batteryVault.jpg",
+  batteryWall: "/site-assets/images/batteryWall.jpg",
+  solarRacking: "/site-assets/images/solarRacking.jpg",
+
   // Real CAD & Project Blueprints
-  cadResidential: "https://images.unsplash.com/photo-1613665813446-82a78c468a1d?auto=format&fit=crop&w=1000&q=80",
-  cadCommercial: "https://images.unsplash.com/photo-1503387762-592deb58ef4e?auto=format&fit=crop&w=1000&q=80",
-  cadElectricalSLD: "https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=1000&q=80",
-  cadShading3D: "https://images.unsplash.com/photo-1513694203232-719a280e022f?auto=format&fit=crop&w=1000&q=80",
-  cadSolarField: "https://images.unsplash.com/photo-1497435334941-8c899ee9e8e9?auto=format&fit=crop&w=1000&q=80",
+  cadResidential: "/site-assets/images/cadResidential.jpg",
+  cadCommercial: "/site-assets/images/cadCommercial.jpg",
+  cadElectricalSLD: "/site-assets/images/cadElectricalSLD.jpg",
+  cadShading3D: "/site-assets/images/cadShading3D.jpg",
+  cadSolarField: "/site-assets/images/cadSolarField.jpg",
 
   // Team Member Professional Photos
-  headEngineer: "https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&w=400&q=80",
-  ashishDesigner: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80",
+  headEngineer: "/site-assets/images/headEngineer.jpg",
+  ashishDesigner: "/site-assets/images/ashishDesigner.jpg",
 
-  // Hero background
-  heroBg: "https://images.unsplash.com/photo-1509391365360-2e959784a276?auto=format&fit=crop&w=1600&q=80"
+  // Hero background (local copy of a solar-field photograph)
+  heroBg: "/site-assets/images/heroBg.jpg"
 };
 
 // Central dual-currency config — Indian Rupee is primary, US Dollar secondary.

@@ -145,11 +145,11 @@ Vercel (`vercel.json`) and Netlify (`netlify.toml`, `public/_redirects`). For a 
 ## 💻 Tech Stack
 
 - **Frontend**: React 18
-- **Build Tool**: Vite 5
+- **Build Tool**: Vite 6
 - **Styling**: Tailwind CSS 3 (+ `tailwindcss-animate` for modal transitions)
 - **Icons**: Lucide React
 - **QR**: qrcode.react
-- **Typography**: Inter & Fira Code (Google Fonts)
+- **Typography**: Inter & Fira Code (self-hosted WOFF2 files; no third-party font requests)
 - **PDF receipts**: hand-rolled, dependency-free generator in `shared/` (no 300 KB library in the bundle)
 - **Deployment**: Vercel (primary) / Netlify ready
 
@@ -158,7 +158,7 @@ Vercel (`vercel.json`) and Netlify (`netlify.toml`, `public/_redirects`). For a 
 ## 🛠️ Getting Started
 
 ### Prerequisites
-[Node.js](https://nodejs.org/) v18 or higher.
+[Node.js](https://nodejs.org/) v20.19 or higher (the test dependency set supports this runtime).
 
 ```bash
 npm install
@@ -175,6 +175,12 @@ Out of the box the site tries your own relay and then FormSubmit. **Before the f
 - **Path B (~10 min, recommended)** — set `BREVO_API_KEY` + `MAIL_FROM` + `MAIL_TO` on Vercel. This also unlocks the **customer thank-you mail with the PDF receipt attached**.
 
 Full click-by-click guide: [`docs/booking-email-setup.md`](docs/booking-email-setup.md).
+
+For the first-party `/api/booking` relay, also configure **both** Cloudflare
+Turnstile values (`VITE_TURNSTILE_SITE_KEY` at build time and `TURNSTILE_SECRET`
+on the host). External mail/sheet side effects fail closed when either the
+secret or a valid token is missing. Set a long random `HEALTH_CHECK_KEY` to use
+the authenticated diagnostics actions; see `.env.example`.
 
 ---
 

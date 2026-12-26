@@ -9,17 +9,23 @@ day after day — and download it as a real `.xlsx` Excel file with one click
 
 **Nothing on the website itself changes.** The booking form, the booking e-mail,
 the confirmation screen — all of that keeps working exactly as it did before.
-This is a second, silent step the backend does in parallel; if it ever fails for
+This is a second step the backend does in parallel; if it ever fails for
 any reason, the booking still completes normally for the customer.
+
+**Security requirement:** the updated Apps Script refuses all writes until
+`SHARED_SECRET` is set. Configure the first-party booking endpoint with both
+Turnstile values as described in `.env.example`; otherwise it rejects requests
+that could send mail or write to the sheet. Diagnostics actions require the
+`HEALTH_CHECK_KEY` shown below.
 
 ---
 
 ## 🩺 Already set this up and rows are NOT appearing?
 
-**Skip the setup and open this URL in your browser:**
+**Skip the setup and open this URL in your browser (replace the key placeholder):**
 
 ```
-https://web-site-self-eta.vercel.app/api/booking-health?selftest=1
+https://web-site-self-eta.vercel.app/api/booking-health?selftest=1&key=<HEALTH_CHECK_KEY>
 ```
 
 It runs a live test from your website's backend to your Apps Script and tells
@@ -59,9 +65,8 @@ rows into your sheet.
 4. Click **Save script properties**.
 
 > 📋 **Copy that value somewhere** — you must paste the *identical* text into
-> Vercel in Step 6. One extra space or a missing character and every booking is
-> silently rejected. This is by far the most common cause of "nothing appears in
-> the sheet".
+> Vercel in Step 6. The script fails closed when this property is unset and
+> refuses mismatched secrets; check its Execution log if rows do not appear.
 
 ## Step 4 — Run the one-time setup function
 
@@ -92,7 +97,7 @@ rows into your sheet.
    `https://script.google.com/macros/s/AKfyc…/exec` — **ending in `/exec`**.
    (A URL ending in `/dev` is the private test URL and will never work.)
 
-## Step 6 — Add the two values to Vercel
+## Step 6 — Add the values to Vercel
 
 1. <https://vercel.com> → your project → **Settings → Environment Variables**.
 2. Add both, ticking **Production**, **Preview** *and* **Development**:
@@ -101,8 +106,13 @@ rows into your sheet.
    | --- | --- |
    | `GOOGLE_SHEETS_WEBHOOK_URL` | the `/exec` URL from Step 5 |
    | `GOOGLE_SHEETS_SECRET` | the exact `SHARED_SECRET` text from Step 3 |
+   | `HEALTH_CHECK_KEY` | a long random value used only for diagnostics |
+   | `TURNSTILE_SECRET` | the secret half of your Cloudflare Turnstile widget |
 
-3. **Save.**
+   Set `VITE_TURNSTILE_SITE_KEY` as a build-time variable as well. Both
+   Turnstile values are required for first-party mail/sheet submissions.
+
+3. **Save and rebuild/redeploy.**
 
 ## Step 7 — Redeploy (this step is mandatory)
 
@@ -115,10 +125,10 @@ running with the old, empty values.
 
 ## Step 8 — Verify
 
-Open:
+Open (replace the key placeholder):
 
 ```
-https://web-site-self-eta.vercel.app/api/booking-health?selftest=1
+https://web-site-self-eta.vercel.app/api/booking-health?selftest=1&key=<HEALTH_CHECK_KEY>
 ```
 
 You want:
@@ -142,7 +152,7 @@ If they match, submit a real test booking on the website — a row appears in th
 
 ## 🔧 Troubleshooting
 
-Open `/api/booking-health?selftest=1` and match the `verdict.status`:
+Open `/api/booking-health?selftest=1&key=<HEALTH_CHECK_KEY>` and match the `verdict.status`:
 
 ### `not-configured`
 `GOOGLE_SHEETS_WEBHOOK_URL` is not reaching the running site.
@@ -204,7 +214,7 @@ POST /api/booking            ← Vercel serverless function (backend only)
 - Columns written: Received At, Booking Reference, Customer Name, Phone, Email,
   **Property Address**, Purpose, Service Required, Lead Engineer, Scheduled
   Audit Date, Time Slot, Special Notes, Selected Equipment, Equipment Package
-  Total, Source IP.
+  Total, pseudonymised Source IP fingerprint.
 
 ### Turning it off
 Delete `GOOGLE_SHEETS_WEBHOOK_URL` in Vercel and redeploy. The logger becomes a

@@ -26,8 +26,8 @@ export default function App() {
   const [selectedEquipment, setSelectedEquipment] = useState([]);
   const { pathname } = useLocation();
 
-  // A booking that could not be e-mailed at submit time is stored on the
-  // device — re-send it on load and whenever the connection comes back.
+  // A booking that could not be e-mailed at submit time is kept in tab-scoped
+  // sessionStorage (never persistent localStorage) and retried on load/online.
   useEffect(() => {
     let cancelled = false;
     const flush = () => {

@@ -43,6 +43,10 @@ const escapeHtml = (value) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
+// Customer-controlled values are used in the confirmation subject too. Strip
+// CR/LF and other control characters before any provider builds its headers.
+const stripControls = (value) => asText(value).replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ').trim();
+
 function firstName(fullName) {
   const first = asText(fullName).trim().split(/\s+/)[0];
   return first || 'there';
@@ -77,7 +81,9 @@ export function renderCustomerConfirmationMail(booking = {}, options = {}) {
       : []),
   ].filter(([, value]) => asText(value).trim() !== '');
 
-  const subject = `Thank you ${name} — Booking Confirmed [${reference}] — site visit on ${model.booking.date || 'your chosen date'}`;
+  const subject = stripControls(
+    `Thank you ${name} — Booking Confirmed [${reference}] — site visit on ${model.booking.date || 'your chosen date'}`
+  );
 
   const textBody = [
     'GRID MASTER SOLAR SYSTEMS — BOOKING CONFIRMATION',

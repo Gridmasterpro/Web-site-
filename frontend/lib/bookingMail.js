@@ -17,7 +17,7 @@
  *  4. The UI printed "Sent" regardless of the relay's real answer.
  *
  * This module talks to up to three relays, in order, and reports honestly what
- * happened. A booking that could not be delivered is queued in localStorage and
+ * happened. A booking that could not be delivered is queued in tab-scoped sessionStorage and
  * retried later, so a customer's details are never silently lost.
  *
  *   1. own relay  -> /api/booking (Vercel) or /.netlify/functions/booking.
@@ -80,10 +80,13 @@ const prettyPurpose = (purpose) =>
 /** Assemble the human-readable payload both relays and the receipt share. */
 export function buildBookingPayload(fields, { reference, inbox }) {
   const name = (fields.customerName || '').trim();
+  const subjectName = String(name || 'Website visitor').replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ').trim();
   const payload = {
-    _subject: `New Solar Integration Booking [${reference}] - ${name || 'Website visitor'}`,
+    _subject: `New Solar Integration Booking [${reference}] - ${subjectName}`,
     _template: 'table',
-    _captcha: 'false',
+    // Keep FormSubmit's own CAPTCHA on: with it off, anyone can post to the
+    // relay endpoint directly and flood the company inbox with fake bookings.
+    _captcha: 'true',
     _replyto: (fields.customerEmail || '').trim(),
     // FormSubmit only honours `_replyto` when the form carries an `email` field.
     email: (fields.customerEmail || '').trim(),
@@ -105,6 +108,12 @@ export function buildBookingPayload(fields, { reference, inbox }) {
     payload.selected_equipment = fields.quoteSummary;
     payload.equipment_package_total = fields.quoteTotal || '';
   }
+  // Cloudflare Turnstile token for the server-side human check. It is a
+  // one-time, short-lived proof — never shown on the receipt or in e-mails
+  // (payloadToReadableFields strips it; the mail/sheet templates ignore it).
+  if (fields.turnstileToken) {
+    payload.turnstile_token = fields.turnstileToken;
+  }
   // NOTE: no `_cc` by default — the relay already delivers to `inbox`, and a CC
   // to the same address would simply duplicate every booking mail. Add a second
   // address here (and only a different one) if a colleague must be copied.
@@ -116,6 +125,7 @@ export function payloadToReadableFields(payload) {
   const out = {};
   Object.entries(payload).forEach(([key, value]) => {
     if (key.startsWith('_')) return;
+    if (key === 'turnstile_token') return; // one-time CAPTCHA proof — never printed
     out[key] = value;
   });
   return out;
@@ -313,11 +323,15 @@ export async function deliverViaFormSubmit(payload, options = {}) {
 
   const url = ajaxBase + inbox;
   const attempts = [];
+  // The Turnstile proof is for our first-party server verification only. Do
+  // not disclose or replay it to the third-party FormSubmit relay.
+  const relayPayload = { ...payload };
+  delete relayPayload.turnstile_token;
 
   // Attempt 1: multipart (no preflight). Attempt 2: JSON (some proxies prefer it).
   const transports = [];
   try {
-    transports.push({ kind: 'multipart', init: { method: 'POST', headers: { Accept: 'application/json' }, body: payloadToFormData(payload, options) } });
+    transports.push({ kind: 'multipart', init: { method: 'POST', headers: { Accept: 'application/json' }, body: payloadToFormData(relayPayload, options) } });
   } catch {
     /* FormData unsupported — JSON only */
   }
@@ -326,7 +340,7 @@ export async function deliverViaFormSubmit(payload, options = {}) {
     init: {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(relayPayload),
     },
   });
 
@@ -418,17 +432,33 @@ export function makeReference() {
 function storageFor(options) {
   if (options.storage !== undefined) return options.storage;
   try {
-    return typeof localStorage !== 'undefined' ? localStorage : null;
+    // Keep retry data out of persistent localStorage. sessionStorage survives
+    // a reload in the same tab but is cleared when that tab is closed.
+    return typeof sessionStorage !== 'undefined' ? sessionStorage : null;
   } catch {
     return null;
   }
 }
 
+// Queued bookings hold customer PII (name, phone, e-mail, address) in
+// tab-scoped sessionStorage, not persistent localStorage. They are only a
+// safety net for failed deliveries, so expire them after 7 days as well.
+export const QUEUE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
 export function loadQueue(options = {}) {
   const storage = storageFor(options);
   try {
     const parsed = JSON.parse(storage?.getItem(QUEUE_KEY) || '[]');
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    const now = Date.now();
+    const fresh = parsed.filter((entry) => {
+      // Entries without a parseable createdAt (queued by older builds) are
+      // kept — only provably-expired entries are purged.
+      const created = Date.parse(entry?.createdAt || '');
+      return !Number.isFinite(created) || now - created < QUEUE_TTL_MS;
+    });
+    if (fresh.length !== parsed.length) saveQueue(fresh, options); // purge expired
+    return fresh;
   } catch {
     return [];
   }

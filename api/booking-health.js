@@ -1,12 +1,11 @@
 /**
  * Vercel serverless function: GET /api/booking-health
  *
- * Read-only diagnosis of the booking → Google Sheet pipeline. Open it in a
- * browser to see whether this host is configured, and add `?selftest=1` to
- * have the backend talk to your Apps Script and report exactly what came back.
- *
- * No secret is ever included in the response — only an 8-character fingerprint
- * used to confirm that Vercel and Apps Script hold the same value.
+ * Diagnosis of the booking → Google Sheet pipeline. The public response is
+ * limited to non-sensitive configuration status. Add `?selftest=1&key=...`
+ * (and the other action flags) with HEALTH_CHECK_KEY to run authenticated
+ * diagnostics. Secrets are never included; sensitive fingerprints, key tails,
+ * deployment details and action results require that key.
  */
 
 import { handleBookingHealthRequest } from '../backend/bookingHealth.mjs';
