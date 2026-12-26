@@ -18,6 +18,7 @@ import { DEFAULT_INBOX } from '../backend/mailProvider.mjs';
 
 const BOOKING = {
   booking_reference: 'GM-SR-424242',
+  turnstile_token: 'test-token',
   customer_name: 'Bollapelly Meghana',
   customer_phone: '9391103814',
   customer_email: 'meghana@example.com',
@@ -38,6 +39,9 @@ const postEvent = (booking, overrides = {}) => ({
 });
 
 const okFetch = (captured = []) => async (url, init) => {
+  if (String(url).includes('challenges.cloudflare.com')) {
+    return { status: 200, ok: true, json: async () => ({ success: true }), text: async () => '{"success":true}' };
+  }
   captured.push({ url, init });
   return { status: 200, ok: true, text: async () => '{"id":"abc"}' };
 };
@@ -205,7 +209,7 @@ test('the kill switch and missing recipient are reported honestly', async () => 
 test('the booking handler sends company mail AND customer confirmation together', async () => {
   const captured = [];
   const res = await handleBookingRequest(postEvent(BOOKING), {
-    env: { BREVO_API_KEY: 'xkeysib-test' },
+    env: { BREVO_API_KEY: 'xkeysib-test', TURNSTILE_SECRET: 'test-secret' },
     fetchImpl: okFetch(captured),
   });
 
@@ -226,8 +230,11 @@ test('the booking handler sends company mail AND customer confirmation together'
 
 test('a failed confirmation never breaks the booking itself', async () => {
   const res = await handleBookingRequest(postEvent(BOOKING), {
-    env: { BREVO_API_KEY: 'xkeysib-test' },
+    env: { BREVO_API_KEY: 'xkeysib-test', TURNSTILE_SECRET: 'test-secret' },
     fetchImpl: async (url, init) => {
+      if (String(url).includes('challenges.cloudflare.com')) {
+        return { status: 200, ok: true, json: async () => ({ success: true }), text: async () => '{"success":true}' };
+      }
       const isCustomer = JSON.parse(init.body).to?.[0]?.email === 'meghana@example.com';
       if (isCustomer) {
         return { status: 400, ok: false, text: async () => '{"message":"sender not verified"}' };
@@ -241,13 +248,14 @@ test('a failed confirmation never breaks the booking itself', async () => {
   assert.equal(body.success, true, 'the booking itself is still delivered');
   assert.equal(body.customerMail.sent, false);
   assert.equal(body.customerMail.status, 'failed');
-  assert.match(body.customerMail.error, /sender not verified/);
+  assert.equal(body.customerMail.error, undefined);
+  assert.ok(!JSON.stringify(body).includes('sender not verified'));
 });
 
 test('the kill switch still answers 200 and says why no confirmation went out', async () => {
   const captured = [];
   const res = await handleBookingRequest(postEvent(BOOKING), {
-    env: { BREVO_API_KEY: 'xkeysib-test', [CONFIRMATION_ENV_VAR]: 'off' },
+    env: { BREVO_API_KEY: 'xkeysib-test', [CONFIRMATION_ENV_VAR]: 'off', TURNSTILE_SECRET: 'test-secret' },
     fetchImpl: okFetch(captured),
   });
 

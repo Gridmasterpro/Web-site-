@@ -92,7 +92,7 @@ test('buildBookingPayload carries every field the relays and the receipt need', 
   assert.equal(payload.notes, 'Roof size 900 sq ft');
 
   // FormSubmit directives
-  assert.equal(payload._captcha, 'false');
+  assert.equal(payload._captcha, 'true');
   assert.equal(payload._template, 'table');
   assert.equal(payload._replyto, 'meghana@example.com');
   assert.equal(payload.email, 'meghana@example.com', 'FormSubmit needs an `email` field for _replyto');
@@ -124,7 +124,7 @@ test('payloadToFormData skips blanks and adds the honeypot', () => {
   assert.equal(form.get('booking_reference'), 'GM-SR-2');
   assert.equal(form.get('notes'), 'None provided', 'an empty note still tells the inbox it was empty');
   assert.equal(form.get('selected_equipment'), null, 'absent fields are dropped, not sent as "undefined"');
-  assert.equal(form.get('_captcha'), 'false');
+  assert.equal(form.get('_captcha'), 'true');
   assert.equal(form.get('_honey'), '', 'honeypot present but empty');
   assert.equal(form.get('customer_email'), 'meghana@example.com');
 });

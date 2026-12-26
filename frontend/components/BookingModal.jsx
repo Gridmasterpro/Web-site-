@@ -13,6 +13,7 @@ import {
   makeReference,
 } from '../lib/bookingMail';
 import { buildReceiptPdfFromPayload, downloadPdf } from '../lib/downloadPdf';
+import Turnstile, { turnstileSiteKey } from './Turnstile';
 
 const STANDARD_SERVICES = [
   "Solar Designing & 3D Simulation",
@@ -65,6 +66,8 @@ export default function BookingModal({ isOpen, onClose, initialService = "", quo
   const [notes, setNotes] = useState("");
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [captchaError, setCaptchaError] = useState("");
   const [isRetrying, setIsRetrying] = useState(false);
   const [bookingConfirmed, setBookingConfirmed] = useState(false);
   const [bookingRef, setBookingRef] = useState("");
@@ -175,6 +178,12 @@ export default function BookingModal({ isOpen, onClose, initialService = "", quo
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    // When the human check is enabled, wait for its token before sending.
+    if (turnstileSiteKey() && !turnstileToken) {
+      setCaptchaError("Please complete the human verification check above, then submit again.");
+      return;
+    }
+    setCaptchaError("");
     setIsSubmitting(true);
 
     const randomRef = makeReference();
@@ -197,6 +206,7 @@ export default function BookingModal({ isOpen, onClose, initialService = "", quo
           quoteItems.length > 0
             ? `${CURRENCY.formatINR(quoteTotalINR)} (≈ ${CURRENCY.formatUSD(quoteTotalUSD)})`
             : "",
+        turnstileToken,
       },
       { reference: randomRef, inbox }
     );
@@ -577,6 +587,14 @@ For assistance, contact Head Engineer G. Goutham at ${COMPANY_INFO.directPhone}.
                   <p className="text-slate-300 font-semibold mt-1">Fixed quote, then installation</p>
                 </div>
               </div>
+
+              {/* Human verification (Cloudflare Turnstile) — renders only when
+                  VITE_TURNSTILE_SITE_KEY is set; the token is verified
+                  server-side by /api/booking. */}
+              <Turnstile onToken={setTurnstileToken} />
+              {captchaError && (
+                <p className="text-center text-xs font-semibold text-red-400">{captchaError}</p>
+              )}
 
               {/* Submit Button with Loading State */}
               <button

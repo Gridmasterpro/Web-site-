@@ -31,6 +31,35 @@ export const DEFAULT_SENDER_NAME = 'Grid Master Website';
 
 const asText = (value) => (value === undefined || value === null ? '' : String(value));
 
+// Only these customer fields are meaningful to a mail/sheet provider. In
+// particular, never forward arbitrary request keys: Web3Forms spreads its
+// booking object into the JSON body and an attacker must not be able to
+// override access_key, recipient fields, or relay metadata.
+const DELIVERY_FIELDS = [
+  'booking_reference',
+  'customer_name',
+  'customer_phone',
+  'customer_email',
+  'email',
+  'property_location',
+  'purpose',
+  'service_required',
+  'lead_engineer',
+  'scheduled_date',
+  'time_slot',
+  'notes',
+  'selected_equipment',
+  'equipment_package_total',
+];
+
+export function bookingForDelivery(booking = {}) {
+  const out = {};
+  for (const field of DELIVERY_FIELDS) {
+    if (booking[field] !== undefined && booking[field] !== null) out[field] = asText(booking[field]);
+  }
+  return out;
+}
+
 /** Split `Name <address>` (or a bare address) into its parts. */
 export function parseFromAddress(fromRaw) {
   const raw = asText(fromRaw).trim() || DEFAULT_FROM;
@@ -68,9 +97,15 @@ export function renderBookingMail(booking = {}, { inbox = DEFAULT_INBOX } = {}) 
       .replace(/>/g, '&gt;')
       .replace(/\"/g, '&quot;');
 
+  // Strip CR/LF (and other control characters) from the subject: it is built
+  // from attacker-controlled input, and a newline in a mail subject is the
+  // classic e-mail header-injection vector. Current providers are JSON APIs
+  // (which do not build raw headers), but this keeps the code safe if a raw
+  // SMTP/webhook relay is ever added.
+  const stripControls = (value) => asText(value).replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ').trim();
   const subject =
-    asText(booking._subject).trim() ||
-    `New Solar Integration Booking${booking.booking_reference ? ` [${booking.booking_reference}]` : ''} - ${asText(booking.customer_name)}`;
+    stripControls(booking._subject) ||
+    `New Solar Integration Booking${booking.booking_reference ? ` [${stripControls(booking.booking_reference)}]` : ''} - ${stripControls(booking.customer_name)}`;
 
   const textBody = [
     'GRID MASTER SOLAR SYSTEMS — NEW BOOKING',
@@ -306,7 +341,7 @@ export async function sendProviderMail(provider, mail, booking, { fetchImpl } = 
   }
 
   try {
-    const res = await provider.send((url, init) => withTimeout(doFetch, url, init), mail, booking);
+    const res = await provider.send((url, init) => withTimeout(doFetch, url, init), mail, bookingForDelivery(booking));
     const raw = await res.text().catch(() => '');
     if (res.ok) {
       return { configured: true, ok: true, provider: provider.name, status: res.status, message: raw.slice(0, 300) };

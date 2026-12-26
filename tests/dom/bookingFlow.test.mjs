@@ -63,7 +63,7 @@ test('a visitor can open the booking form, submit it and see a real confirmation
   assert.equal(sent.get('property_location'), 'Jayashankar Bhupalapally');
   assert.equal(sent.get('email'), 'meghana@example.com');
   assert.equal(sent.get('_replyto'), 'meghana@example.com');
-  assert.equal(sent.get('_captcha'), 'false');
+  assert.equal(sent.get('_captcha'), 'true');
   assert.equal(sent.get('purpose'), 'Home (Residential)');
   assert.match(sent.get('_subject'), /New Solar Integration Booking \[GM-SR-\d{6}\] - Bollapelly Meghana/);
   assert.match(sent.get('booking_reference'), /^GM-SR-\d{6}$/);
@@ -157,8 +157,8 @@ test('a blocked relay keeps the booking and never claims it was sent', async () 
   assert.match(body, /ad-blocker|blocked|refused/i);
   assert.doesNotMatch(body, /Solar Booking Submitted Successfully!/);
 
-  // The booking is queued for an automatic retry on the next visit.
-  const queue = JSON.parse(app.window.localStorage.getItem('grid-master-booking-queue') || '[]');
+  // The booking is queued for an automatic retry in this tab session.
+  const queue = JSON.parse(app.window.sessionStorage.getItem('grid-master-booking-queue') || '[]');
   assert.equal(queue.length, 1);
   assert.equal(queue[0].payload.customer_name, 'Bollapelly Meghana');
 });
@@ -174,8 +174,8 @@ test('a queued booking is re-sent automatically and the queue is cleared', async
     },
   });
 
-  // Simulate a booking that was captured on an earlier visit, when the network failed.
-  app.window.localStorage.setItem(
+  // Simulate a booking that was captured earlier in this tab, when the network failed.
+  app.window.sessionStorage.setItem(
     'grid-master-booking-queue',
     JSON.stringify([
       {
@@ -188,12 +188,12 @@ test('a queued booking is re-sent automatically and the queue is cleared', async
 
   const { drainQueue } = await import('../../frontend/lib/bookingMail.js');
   const result = await drainQueue({
-    storage: app.window.localStorage,
+    storage: app.window.sessionStorage,
     fetchImpl: globalThis.fetch,
   });
 
   assert.equal(result.delivered.length, 1);
-  assert.equal(app.window.localStorage.getItem('grid-master-booking-queue'), '[]');
+  assert.equal(app.window.sessionStorage.getItem('grid-master-booking-queue'), '[]');
 });
 
 test('the receipts can always be copied and downloaded (no ReferenceError)', async () => {

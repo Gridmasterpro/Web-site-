@@ -19,13 +19,17 @@ export default defineConfig(() => ({
     }
   },
   server: {
-    host: '0.0.0.0',
+    // Bind to localhost only: a network-exposed Vite dev server is a remote
+    // code execution risk (GHSA-p4f5-76q4-ffq7). Use `--host` explicitly on
+    // the command line if you ever need LAN access, and never on a public
+    // network. allowedHosts stays locked down to localhost.
+    host: '127.0.0.1',
     port: 3000,
-    allowedHosts: true
+    allowedHosts: ['localhost', '127.0.0.1']
   },
   preview: {
-    host: '0.0.0.0',
+    host: '127.0.0.1',
     port: 3000,
-    allowedHosts: true
+    allowedHosts: ['localhost', '127.0.0.1']
   }
 }));

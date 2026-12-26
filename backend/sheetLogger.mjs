@@ -49,24 +49,40 @@ const asText = (value) => (value === undefined || value === null ? '' : String(v
 const REQUEST_TIMEOUT_MS = 10000;
 const MAX_ATTEMPTS = 2;
 
+/**
+ * Neutralise spreadsheet formula injection (OWASP CSV/Formula Injection).
+ * Google Sheets and Excel treat a cell starting with =, +, -, @, a tab or a
+ * carriage return as a live formula — so a booking named
+ * `=HYPERLINK("https://evil.example","click")` would execute when the owner
+ * opens the sheet (and `=cmd|' /C calc'!A0` is a DDE attack on Excel).
+ * Prefixing such values with a single quote forces them to be stored as text.
+ */
+export function sanitizeCell(value) {
+  const text = asText(value);
+  return /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+}
+
 /** Flatten a booking into the exact columns the Sheet expects, in order. */
 export function bookingToRow(booking = {}, { timestamp, clientIp } = {}) {
   return {
     timestamp: timestamp || new Date().toISOString(),
-    booking_reference: asText(booking.booking_reference),
-    customer_name: asText(booking.customer_name),
-    customer_phone: asText(booking.customer_phone),
-    customer_email: asText(booking.customer_email || booking.email),
-    property_location: asText(booking.property_location),
-    purpose: asText(booking.purpose),
-    service_required: asText(booking.service_required),
-    lead_engineer: asText(booking.lead_engineer),
-    scheduled_date: asText(booking.scheduled_date),
-    time_slot: asText(booking.time_slot),
-    notes: asText(booking.notes),
-    selected_equipment: asText(booking.selected_equipment),
-    equipment_package_total: asText(booking.equipment_package_total),
-    source_ip: asText(clientIp),
+    booking_reference: sanitizeCell(booking.booking_reference),
+    customer_name: sanitizeCell(booking.customer_name),
+    customer_phone: sanitizeCell(booking.customer_phone),
+    customer_email: sanitizeCell(booking.customer_email || booking.email),
+    property_location: sanitizeCell(booking.property_location),
+    purpose: sanitizeCell(booking.purpose),
+    service_required: sanitizeCell(booking.service_required),
+    lead_engineer: sanitizeCell(booking.lead_engineer),
+    scheduled_date: sanitizeCell(booking.scheduled_date),
+    time_slot: sanitizeCell(booking.time_slot),
+    notes: sanitizeCell(booking.notes),
+    selected_equipment: sanitizeCell(booking.selected_equipment),
+    equipment_package_total: sanitizeCell(booking.equipment_package_total),
+    // Pseudonymised: the raw IP is personal data (DPDP Act / GDPR). A stable
+    // hash still lets the owner correlate repeat spam from one source without
+    // storing an identifiable address in the spreadsheet.
+    source_ip: clientIp ? `ip:${fingerprint(asText(clientIp))}` : '',
   };
 }
 
@@ -202,7 +218,7 @@ export function interpretSheetResponse(status, rawBody) {
       reason: error,
       hint: secretProblem
         ? 'GOOGLE_SHEETS_SECRET in Vercel does not match the SHARED_SECRET script property in Apps Script. ' +
-          'Compare the two fingerprints shown by /api/booking-health?selftest=1.'
+          'Compare the two fingerprints shown by /api/booking-health?selftest=1&key=<HEALTH_CHECK_KEY>.'
         : 'Open the Apps Script editor → Executions to see the failing run.',
       data,
     };
@@ -222,9 +238,15 @@ export function interpretSheetResponse(status, rawBody) {
 
   if (data && data.ok === true) return { ok: true, data };
 
-  // A plain non-JSON 200 (an older version of the script, or a proxy that
-  // rewrote the body). Nothing says it failed, so accept it.
-  return { ok: true, data: data || null };
+  // A plain 200 is not proof that a row was appended. Fail closed unless the
+  // Apps Script explicitly returned { ok: true }; otherwise the owner could
+  // believe a booking reached the sheet when it did not.
+  return {
+    ok: false,
+    reason: 'The Apps Script did not confirm the write (expected JSON ok:true).',
+    hint: 'Redeploy the updated BookingSheetLogger.gs script and check its Execution log.',
+    data: data || null,
+  };
 }
 
 /* ------------------------------------------------------------------ *

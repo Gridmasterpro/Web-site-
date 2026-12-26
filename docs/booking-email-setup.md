@@ -28,10 +28,11 @@ and reports **exactly** what happened — no guessing:
    JSON. The JSON answer is parsed: `success:true` is a real delivery,
    `"needs Activation"` is reported as such instead of being called a success.
    (This relay can only reach your inbox — it cannot mail the customer.)
-3. **No relay reachable** — the booking is **saved on the device**
-   (`localStorage`) and re-sent automatically on the next visit, when the
-   connection returns, or with the **Retry automatic send** button on the
-   confirmation screen. The screen also offers:
+3. **No relay reachable** — the booking is **saved in tab-scoped
+   `sessionStorage`** (not persistent `localStorage`) and re-sent after a
+   reload in the same tab, when the connection returns, or with the **Retry
+   automatic send** button on the confirmation screen. Queued entries expire
+   after seven days. The screen also offers:
    * **Send this booking by e-mail** — opens the visitor's own mail app with the
      whole booking pre-filled and addressed to `contactgridmaster@gmail.com`;
    * **WhatsApp / Call** — pre-filled with the reference, date and slot.
@@ -120,6 +121,12 @@ provider — there is no activation link at all. This is also what unlocks the
 
 All variables are documented inline in [`.env.example`](../.env.example).
 
+> **Security requirement for the first-party relay:** set both
+> `VITE_TURNSTILE_SITE_KEY` (build-time) and `TURNSTILE_SECRET` (host) before
+> enabling mail or sheet side effects. Requests without a valid token receive
+> 403; an unset secret does not disable the check. Set `HEALTH_CHECK_KEY` for
+> authenticated diagnostics.
+
 > Sanity check any time: open `/api/booking` on the deployed site. It answers
 > `{"success":false,"configured":false,...}` (HTTP 501) when no provider is set,
 > and `405` when the variables are live — that is the healthy answer for a GET.
@@ -162,12 +169,14 @@ exactly what happened (visible in the browser's Network tab after a booking):
 | --------------------- | ------- | --- |
 | `sent` | Thank-you mail + PDF were handed to the provider | Nothing — check Spam on the customer side |
 | `failed` | The provider refused it (e.g. sender not verified) | Finish the sender verification for your provider (Path B, step 2) |
-| `failed` **and** your health page (`/api/booking-health?mailtest=1`) mentions "Authorized IPs" | Your Brevo account has the **Authorized IPs** lock on; Vercel calls from thousands of rotating IPs and can never be whitelisted | Open https://app.brevo.com/security/authorised_ips and **disable** IP authorization, wait a minute, re-test |
+| `failed` **and** your authenticated health page (`/api/booking-health?mailtest=1&key=<HEALTH_CHECK_KEY>`) mentions "Authorized IPs" | Your Brevo account has the **Authorized IPs** lock on; Vercel calls from thousands of rotating IPs and can never be whitelisted | Open https://app.brevo.com/security/authorised_ips and **disable** IP authorization, wait a minute, re-test |
 | `unsupported` | Web3Forms is configured | It cannot mail customers — switch to Brevo/Resend/SendGrid |
 | `disabled` | `CUSTOMER_CONFIRMATION_EMAIL=off` | Remove the variable or set `on` |
 | `skipped` | No usable customer e-mail on the booking | The form already requires a valid e-mail |
 
 The booking notification to you is **never** blocked by a confirmation failure.
+Provider error text is not returned to the browser; use the authenticated
+health diagnostics to inspect configuration without exposing secrets.
 
 ---
 

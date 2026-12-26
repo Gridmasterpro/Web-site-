@@ -1,5 +1,5 @@
 /**
- * Grid Master — Customer Booking Sheet Logger   (version 2)
+ * Grid Master — Customer Booking Sheet Logger   (version 3)
  * ==========================================================
  * Paste this whole file into the Apps Script editor that is bound to your
  * Google Sheet (Extensions → Apps Script), replacing anything already there.
@@ -13,22 +13,21 @@
  * Nothing else on your site changes — this script only ever receives data,
  * it never calls back into your website.
  *
- * What is new in version 2
- * ------------------------
- *  1. `mode:"ping"` — a dry run. /api/booking-health?selftest=1 uses it to
- *     prove the whole chain works WITHOUT adding a junk row to your sheet.
- *  2. Secret fingerprinting. The script reports an 8-character fingerprint of
- *     the secret it holds, so you can confirm it matches the one in Vercel
- *     without either value ever being displayed. This is the single most
- *     common reason rows stop appearing.
- *  3. Honest replies. A rejected write now says exactly why, and the website
- *     backend surfaces that instead of reporting a false success.
- *  4. `setupBookingSheet()` — run it once from the editor to create the sheet
- *     and headers and to confirm the script can actually write.
+ * Security hardening in version 3
+ * -------------------------------
+ *  1. Fail closed when SHARED_SECRET is unset; accept the secret only in the
+ *     JSON body and compare it without an early-exit string comparison.
+ *  2. `mode:"ping"` — an authenticated dry run. Use
+ *     /api/booking-health?selftest=1&key=<HEALTH_CHECK_KEY> to prove the chain
+ *     WITHOUT adding a junk row to your sheet.
+ *  3. Display-only secret fingerprints help diagnose mismatches without
+ *     revealing either secret; they are not used as the authentication check.
+ *  4. Defence-in-depth formula neutralisation and minimal public doGet output.
+ *  5. `setupBookingSheet()` — run once to create the sheet and headers.
  */
 
 const SHEET_NAME = 'Bookings';
-const SCRIPT_VERSION = 2;
+const SCRIPT_VERSION = 3;
 
 const COLUMNS = [
   ['timestamp', 'Received At'],
@@ -61,16 +60,28 @@ function doPost(e) {
       return respond({ ok: false, error: 'Request body was not valid JSON.', version: SCRIPT_VERSION });
     }
 
-    // The secret may arrive in the JSON body or as a ?secret= query parameter.
+    // The secret arrives ONLY in the JSON body. It is deliberately not
+    // accepted as a ?secret= query parameter: query strings leak into proxy
+    // and server logs, referrers, and screenshots.
     var provided = payload.secret;
-    if (provided === undefined && e && e.parameter && e.parameter.secret) {
-      provided = e.parameter.secret;
-    }
 
     var expected = PropertiesService.getScriptProperties().getProperty('SHARED_SECRET');
     var expectedFingerprint = fingerprint(expected);
 
-    if (expected && String(provided || '') !== String(expected)) {
+    // Fail closed: without a SHARED_SECRET property the /exec URL would be an
+    // unauthenticated write endpoint for anyone who learns it. Refuse every
+    // write until the owner sets the property (Project Settings → Script
+    // properties → add SHARED_SECRET).
+    if (!expected) {
+      return respond({
+        ok: false,
+        error: 'Server misconfigured: SHARED_SECRET is not set.',
+        version: SCRIPT_VERSION,
+        hint: 'In the Apps Script editor open Project Settings → Script properties and add SHARED_SECRET (same value as GOOGLE_SHEETS_SECRET on the website host), then redeploy.',
+      });
+    }
+
+    if (!secretsEqual(provided, expected)) {
       return respond({
         ok: false,
         error: 'Invalid secret.',
@@ -106,7 +117,15 @@ function doPost(e) {
     var row = COLUMNS.map(function (column) {
       var key = column[0];
       if (key === 'timestamp') return booking.timestamp || new Date().toISOString();
-      return booking[key] === undefined || booking[key] === null ? '' : booking[key];
+      var value = booking[key] === undefined || booking[key] === null ? '' : String(booking[key]);
+      // Never persist a raw client-supplied IP, even if this endpoint is called
+      // directly instead of through the hardened website backend.
+      if (key === 'source_ip') return /^ip:[a-f0-9]{8}$/.test(value) ? value : '';
+      // Defence-in-depth against spreadsheet formula injection: a cell
+      // starting with =, +, -, @, tab or CR becomes a live formula in Sheets /
+      // Excel. The website backend already sanitises, but never trust the
+      // caller — neutralise here too.
+      return /^[=+\-@\t\r]/.test(value) ? "'" + value : value;
     });
     sheet.appendRow(row);
 
@@ -136,20 +155,14 @@ function doPost(e) {
  * "Who has access" = Anyone.
  */
 function doGet() {
-  var expected = PropertiesService.getScriptProperties().getProperty('SHARED_SECRET');
-  var info = { ok: true, version: SCRIPT_VERSION, message: 'Grid Master booking logger is running.' };
-  try {
-    var sheet = getOrCreateSheet();
-    info.spreadsheetName = sheet.getParent().getName();
-    info.sheetName = sheet.getName();
-    info.dataRows = Math.max(0, sheet.getLastRow() - 1);
-  } catch (error) {
-    info.ok = false;
-    info.error = String(error && error.message ? error.message : error);
-  }
-  info.secretConfigured = Boolean(expected);
-  info.secretFingerprint = fingerprint(expected);
-  return respond(info);
+  // Deliberately minimal: anyone who opens the /exec URL in a browser sees
+  // only that the logger is alive. No spreadsheet name, row count, or secret
+  // fingerprint — those are internal details that help an attacker.
+  return respond({
+    ok: true,
+    version: SCRIPT_VERSION,
+    message: 'Grid Master booking logger is running.',
+  });
 }
 
 /* ------------------------------------------------------------------ *
@@ -197,8 +210,28 @@ function getOrCreateSheet() {
 }
 
 /**
+ * Compare two secrets without returning at the first differing character.
+ * Both strings are scanned to their maximum length; the length difference is
+ * folded into the accumulator. This is hardening for the Apps Script runtime,
+ * which does not expose Node's timingSafeEqual API.
+ */
+function secretsEqual(provided, expected) {
+  var a = provided === undefined || provided === null ? '' : String(provided);
+  var b = expected === undefined || expected === null ? '' : String(expected);
+  var length = Math.max(a.length, b.length);
+  var diff = a.length ^ b.length;
+  for (var i = 0; i < length; i++) {
+    var aCode = i < a.length ? a.charCodeAt(i) : 0;
+    var bCode = i < b.length ? b.charCodeAt(i) : 0;
+    diff |= aCode ^ bCode;
+  }
+  return diff === 0;
+}
+
+/**
  * FNV-1a (32-bit). Identical implementation to `fingerprint()` in
- * server/sheetLogger.mjs, so the two sides can compare secrets safely.
+ * server/sheetLogger.mjs. This is only a display/diagnostic fingerprint;
+ * authentication always uses the full secret comparison above.
  */
 function fingerprint(value) {
   var text = value === undefined || value === null ? '' : String(value);

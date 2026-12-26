@@ -9,17 +9,25 @@
  * This endpoint turns that guesswork into one URL you can open in a browser.
  *
  *   /api/booking-health              → configuration report only (no writes)
- *   /api/booking-health?selftest=1   → ALSO pings the Apps Script live and
- *                                      reports exactly what came back
+ *   /api/booking-health?selftest=1&key=... → authenticated live Apps Script
+ *                                      diagnostic (no row is written in ping mode)
  *
  * It is deliberately read-only with respect to the website: nothing here is
  * imported by any page, so the site cannot be affected by it.
  *
- * Secrets are never echoed. The shared secret is reported only as an 8-character
- * fingerprint; the Apps Script reports the fingerprint of *its* copy, so you can
- * confirm the two match without either value ever being shown.
+ * Secrets are never echoed. Authenticated diagnostics may show an 8-character
+ * display fingerprint for comparison; it is not an authentication token.
+ *
+ * ACCESS CONTROL: the public report contains only non-sensitive status. Every
+ * action flag (selftest / mailtest / sendtest / fulltest) and sensitive detail
+ * (provider identity, key tail/length, secret fingerprint, webhook fragments,
+ * deployment environment/commit) requires `?key=<HEALTH_CHECK_KEY>`. When
+ * HEALTH_CHECK_KEY is not set on the host, actions are disabled entirely
+ * (fail-closed). Set a long random value in the host dashboard — see
+ * .env.example.
  */
 
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { fingerprint, inspectWebhookUrl, logBookingToSheet, pingSheet, redactWebhookUrl } from './sheetLogger.mjs';
 import { DEFAULT_FROM, DEFAULT_INBOX, resolveProvider, sendBookingMail } from './mailProvider.mjs';
 import { customerConfirmationEnabled, sendCustomerConfirmationMail } from './confirmationMail.mjs';
@@ -56,13 +64,20 @@ function json(status, body) {
 /**
  * Build the configuration half of the report — no network calls.
  */
-/** "BREVO_API_KEY=secret1234" → { set: true, tail: '…1234' } — never the value. */
-function describeSecret(value) {
+/** "BREVO_API_KEY=secret1234" → { set: true, tail: '…1234' } — never the value.
+ *  The tail is only included when `exposeSensitive` is true (authenticated
+ *  diagnostics requests); the public report never carries it. */
+function describeSecret(value, { exposeSensitive = false } = {}) {
   const raw = asText(value).trim();
-  return { set: Boolean(raw), length: raw.length, tail: raw ? `…${raw.slice(-4)}` : '' };
+  const out = { set: Boolean(raw) };
+  if (exposeSensitive) {
+    out.length = raw.length;
+    out.tail = raw ? `…${raw.slice(-4)}` : '';
+  }
+  return out;
 }
 
-export function describeConfiguration(env = {}) {
+export function describeConfiguration(env = {}, { exposeSensitive = false } = {}) {
   const webhookUrl = asText(env.GOOGLE_SHEETS_WEBHOOK_URL).trim();
   const secret = asText(env.GOOGLE_SHEETS_SECRET).trim();
   const inspection = inspectWebhookUrl(webhookUrl);
@@ -77,30 +92,44 @@ export function describeConfiguration(env = {}) {
     sheetLogging: {
       GOOGLE_SHEETS_WEBHOOK_URL: {
         set: Boolean(webhookUrl),
-        value: redactWebhookUrl(webhookUrl),
+        // The redacted URL still contains fragments of the deployment ID;
+        // keep it in the authenticated diagnostics view only.
+        ...(exposeSensitive ? { value: redactWebhookUrl(webhookUrl) } : {}),
         looksValid: inspection.ok,
         problems: inspection.problems,
         warnings: inspection.warnings,
       },
       GOOGLE_SHEETS_SECRET: {
         set: Boolean(secret),
-        length: secret.length,
-        fingerprint: fingerprint(secret),
-        note: secret
-          ? 'This fingerprint must match the one the Apps Script reports under script.secretFingerprint.'
-          : 'No secret set here. That is allowed, but then the Apps Script must ALSO have no SHARED_SECRET property.',
+        ...(exposeSensitive
+          ? {
+              length: secret.length,
+              fingerprint: fingerprint(secret),
+              note: secret
+                ? 'This fingerprint must match the one the Apps Script reports under script.secretFingerprint.'
+                : 'No secret is set. The Apps Script must also have a SHARED_SECRET property; otherwise it refuses all writes.',
+            }
+          : {}),
       },
     },
     mailRelay: {
       configured: provider.configured,
-      provider: provider.name,
+      // The provider identity is useful to an attacker probing the relay, so
+      // it belongs to the authenticated diagnostics view as well.
+      ...(exposeSensitive ? { provider: provider.name } : {}),
       // `from`/`to` are the company's own public contact addresses — not secrets.
       from,
       to,
       customerConfirmation: customerConfirmationEnabled(env) ? 'on' : 'off',
-      providerKey: keyVar ? { variable: keyVar, ...describeSecret(env[keyVar]) } : { variable: null, set: false },
+      ...(exposeSensitive
+        ? {
+            providerKey: keyVar
+              ? { variable: keyVar, ...describeSecret(env[keyVar], { exposeSensitive: true }) }
+              : { variable: null, set: false },
+          }
+        : {}),
       note: provider.configured
-        ? 'Booking e-mails AND customer thank-you confirmations are sent from this host. Add ?mailtest=1 to verify the API key (read-only); ?sendtest=1 to send ONE test mail; ?fulltest=1 to run all four booking stages (PDF + sheet row + both mails).'
+        ? 'Booking e-mails AND customer thank-you confirmations are sent from this host. Authenticated diagnostics: add &mailtest=1 to verify the API key (read-only), &sendtest=1 to send ONE test mail, or &fulltest=1 to run all four booking stages (PDF + sheet row + both mails), together with &key=<HEALTH_CHECK_KEY>.'
         : 'No MAIL_* variables set — bookings fall back to FormSubmit for e-mail (which can only reach the company inbox, never the customer). This does NOT affect sheet logging.',
     },
   };
@@ -132,8 +161,8 @@ export function summarise(config, selftest) {
   if (!selftest) {
     return {
       status: 'configured',
-      headline: 'Configuration looks right. Add ?selftest=1 to this URL to test the live connection to your sheet.',
-      nextAction: 'Open /api/booking-health?selftest=1',
+      headline: 'Configuration looks right. Use the authenticated selftest to check the live connection to your sheet.',
+      nextAction: 'Open /api/booking-health?selftest=1&key=<HEALTH_CHECK_KEY>',
     };
   }
 
@@ -390,8 +419,34 @@ export async function pingMailProvider({ env = {}, fetchImpl } = {}) {
 }
 
 /**
+ * Is this request allowed to run diagnostics actions and see sensitive
+ * details? Requires the host to have HEALTH_CHECK_KEY set and the caller to
+ * present it as ?key=<value>. Fail-closed: when no key is configured, nobody
+ * is authenticated (the read-only public report still works).
+ */
+function isAuthenticated(query, env) {
+  const expected = asText(env.HEALTH_CHECK_KEY).trim();
+  if (!expected) return false;
+  const provided = asText(query.key).trim();
+  if (!provided) return false;
+  // Hash first so both inputs always produce the same fixed-size buffer;
+  // timingSafeEqual then performs the comparison without an early exit.
+  const expectedDigest = createHash('sha256').update(expected, 'utf8').digest();
+  const providedDigest = createHash('sha256').update(provided, 'utf8').digest();
+  return timingSafeEqual(expectedDigest, providedDigest);
+}
+
+const AUTH_REQUIRED =
+  'Diagnostics actions are disabled for this request. Set HEALTH_CHECK_KEY on the host and add ?key=<that value> to the URL.';
+
+/**
  * Handle a GET /api/booking-health request.
  * Shape mirrors `handleBookingRequest` so both hosts can reuse it.
+ *
+ * The configuration report is public (it contains no secrets), but anything
+ * that touches the outside world — selftest / mailtest / sendtest / fulltest —
+ * and the sensitive details (API-key tail, deployment commit) require
+ * ?key=<HEALTH_CHECK_KEY>. See .env.example.
  */
 export async function handleBookingHealthRequest(event, { env = {}, fetchImpl } = {}) {
   const method = (event.httpMethod || event.method || 'GET').toUpperCase();
@@ -400,17 +455,20 @@ export async function handleBookingHealthRequest(event, { env = {}, fetchImpl } 
   }
 
   const query = event.queryStringParameters || event.query || {};
+  const authenticated = isAuthenticated(query, env);
   const flagOn = (value) => ['1', 'true', 'yes'].includes(asText(value).toLowerCase());
   const wantsSelfTest = flagOn(query.selftest);
   const wantsMailTest = flagOn(query.mailtest);
   const wantsSendTest = flagOn(query.sendtest);
   const wantsFullTest = flagOn(query.fulltest);
 
-  const configuration = describeConfiguration(env);
+  const configuration = describeConfiguration(env, { exposeSensitive: authenticated });
 
   let selftest = null;
   if (wantsSelfTest) {
-    if (throttled(selfTestHits)) {
+    if (!authenticated) {
+      selftest = { attempted: false, ok: false, reason: AUTH_REQUIRED };
+    } else if (throttled(selfTestHits)) {
       selftest = { attempted: false, ok: false, reason: 'Self-test is throttled — wait 30 seconds and retry.' };
     } else {
       selftest = await pingSheet({ env, fetchImpl }).catch((error) => ({
@@ -423,7 +481,9 @@ export async function handleBookingHealthRequest(event, { env = {}, fetchImpl } 
 
   let mailtest = null;
   if (wantsMailTest) {
-    if (throttled(mailTestHits)) {
+    if (!authenticated) {
+      mailtest = { attempted: false, ok: false, reason: AUTH_REQUIRED };
+    } else if (throttled(mailTestHits)) {
       mailtest = { attempted: false, ok: false, reason: 'Mail key check is throttled — wait 30 seconds and retry.' };
     } else {
       mailtest = await pingMailProvider({ env, fetchImpl }).catch((error) => ({
@@ -436,7 +496,9 @@ export async function handleBookingHealthRequest(event, { env = {}, fetchImpl } 
 
   let sendtest = null;
   if (wantsSendTest) {
-    if (throttled(sendTestHits)) {
+    if (!authenticated) {
+      sendtest = { attempted: false, ok: false, reason: AUTH_REQUIRED };
+    } else if (throttled(sendTestHits)) {
       sendtest = { attempted: false, ok: false, reason: 'Send test is throttled — wait 30 seconds and retry.' };
     } else {
       sendtest = await sendSampleBookingMail({ env, fetchImpl }).catch((error) => ({
@@ -449,7 +511,9 @@ export async function handleBookingHealthRequest(event, { env = {}, fetchImpl } 
 
   let fulltest = null;
   if (wantsFullTest) {
-    if (throttled(fullTestHits)) {
+    if (!authenticated) {
+      fulltest = { attempted: false, ok: false, reason: AUTH_REQUIRED };
+    } else if (throttled(fullTestHits)) {
       fulltest = { attempted: false, ok: false, reason: 'Full pipeline test is throttled — wait 30 seconds and retry.' };
     } else {
       fulltest = await runFullPipelineDiagnosis({ env, fetchImpl }).catch((error) => ({
@@ -468,10 +532,13 @@ export async function handleBookingHealthRequest(event, { env = {}, fetchImpl } 
     // Which build answers this URL — invaluable when juggling preview URLs:
     // a change of environment variables only ever reaches a NEW deployment,
     // so the commit shown here must be at least as new as the variable edit.
-    deployment: {
-      environment: asText(env.VERCEL_ENV).trim() || 'unknown',
-      commit: asText(env.VERCEL_GIT_COMMIT_SHA).trim().slice(0, 7) || 'unknown',
-    },
+    // The commit SHA is only disclosed to authenticated diagnostics requests.
+    deployment: authenticated
+      ? {
+          environment: asText(env.VERCEL_ENV).trim() || 'unknown',
+          commit: asText(env.VERCEL_GIT_COMMIT_SHA).trim().slice(0, 7) || 'unknown',
+        }
+      : {},
     verdict,
     configuration,
     selftest,
