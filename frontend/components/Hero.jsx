@@ -4,7 +4,7 @@ import {
   Sun, Shield, Zap, CheckCircle2, ArrowRight, Home, Building2, 
   Sparkles, Award, FileSpreadsheet, PhoneCall, Cpu 
 } from 'lucide-react';
-import { COMPANY_INFO, TEAM_MEMBERS } from '../data/solarData';
+import { COMPANY_INFO, TEAM_MEMBERS, IMAGES } from '../data/solarData';
 
 export default function Hero({ onOpenBooking, onOpenVisitingCard }) {
   const headEngineer = TEAM_MEMBERS.find(m => m.id === 'g-gowtham');
@@ -13,6 +13,12 @@ export default function Hero({ onOpenBooking, onOpenVisitingCard }) {
   return (
     <section className="relative pt-28 pb-16 sm:pt-36 sm:pb-24 lg:pt-40 lg:pb-32 overflow-hidden bg-slate-950">
       
+      {/* Solar-field photograph backdrop (self-hosted asset) */}
+      <div aria-hidden="true" className="absolute inset-0 pointer-events-none">
+        <img src={IMAGES.heroBg} alt="" className="w-full h-full object-cover opacity-[0.14]" />
+        <div className="absolute inset-0 bg-gradient-to-b from-slate-950/70 via-slate-950/40 to-slate-950" />
+      </div>
+
       {/* Background Decorative Lighting & Grid Overlay */}
       <div className="absolute inset-0 bg-[linear-gradient(to_right,#1e293b15_1px,transparent_1px),linear-gradient(to_bottom,#1e293b15_1px,transparent_1px)] bg-[size:4rem_4rem] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_0%,#000_70%,transparent_100%)] pointer-events-none"></div>
       
