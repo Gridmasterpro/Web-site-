@@ -51,14 +51,20 @@ export default function HomePage({ onOpenBooking, onOpenVisitingCard }) {
     <>
       <Hero onOpenBooking={onOpenBooking} onOpenVisitingCard={onOpenVisitingCard} />
 
-      {/* Trust stats */}
-      <section className="bg-slate-950 pb-16 sm:pb-24 -mt-4">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-2 lg:grid-cols-4 rounded-3xl bg-slate-900 border border-amber-500/20 divide-x divide-y lg:divide-y-0 divide-slate-800 overflow-hidden shadow-2xl">
+      {/* Trust stats — Figma "Project metrics" band: full-width, radial amber
+          glow, 1px dividers, horizontal amber-gradient numbers */}
+      <section className="relative bg-slate-950 pb-16 sm:pb-24 -mt-4 overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none"
+          style={{ background: 'radial-gradient(ellipse 55% 90% at 50% 50%, rgba(255,191,25,0.09), transparent 70%)' }}
+        />
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-slate-800/70 border border-slate-800/70 overflow-hidden">
             {stats.map((s) => (
-              <div key={s.label} className="py-7 px-4 text-center">
-                <p className="text-3xl sm:text-4xl font-black solar-gradient-text">{s.value}</p>
-                <p className="text-[11px] sm:text-xs text-slate-400 uppercase tracking-widest font-bold mt-1.5">{s.label}</p>
+              <div key={s.label} className="bg-slate-950 py-8 px-4 text-center">
+                <p className="text-3xl sm:text-4xl font-black solar-stat-gradient leading-[44px]">{s.value}</p>
+                <p className="text-[11px] sm:text-xs text-slate-400 uppercase font-bold mt-1.5" style={{ letterSpacing: '1.2px' }}>{s.label}</p>
               </div>
             ))}
           </div>

@@ -35,7 +35,7 @@ export default function Navbar({ onOpenBooking, onOpenVisitingCard, theme, onTog
   const desktopLinkClass = ({ isActive }) =>
     `relative text-sm font-medium px-2.5 2xl:px-3.5 py-2 rounded-lg transition-colors whitespace-nowrap ${
       isActive
-        ? 'text-amber-400 bg-amber-500/10 after:absolute after:left-3 after:right-3 after:-bottom-0.5 after:h-0.5 after:rounded-full after:bg-amber-400'
+        ? 'text-amber-400 bg-amber-500/10 after:absolute after:left-3 after:right-3 after:bottom-0 after:h-[2px] after:bg-amber-400'
         : 'text-slate-300 hover:text-amber-400 hover:bg-slate-900/60'
     }`;
 
