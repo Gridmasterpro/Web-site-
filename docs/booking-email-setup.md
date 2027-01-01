@@ -262,3 +262,27 @@ through the site's own backend to `MAIL_TO`/the key's inbox — no activation,
 no ad-blocker surface, no FormSubmit dependency. Customer PDF confirmations
 stay unsupported in this mode, exactly as with FormSubmit-only. FormSubmit
 remains the automatic browser fallback once it is reachable again.
+
+## Provider decision (2027-01-01): Brevo — superseding the FormSubmit-only note above
+
+Comparison Web3Forms vs Brevo for this site (bookings are sent from the
+serverless backend, not the browser):
+
+- **Web3Forms**: the free plan is client-side only; server-side POSTs are
+  rejected with `403 "Pro plan is required"` unless a paid plan + IP
+  whitelisting is configured. Even paid, it cannot choose recipients (no
+  customer mails) and takes no attachments (no PDF receipts). Disqualified.
+- **Brevo**: free 300 mails/day, native server-side API, supports attachments
+  and arbitrary recipients — company notification AND customer confirmation
+  with the PDF receipt. Proven working on this project (2026-10-08 mails and
+  sheet rows). Chosen.
+
+The Brevo "API keys will be marked inactive" notice results from account
+inactivity since 2026-10-09 (bookings stopped flowing for hosting reasons).
+Recovery: regenerate the API key in Brevo, re-verify the sender, update
+`BREVO_API_KEY` on the host, redeploy. Regular booking traffic keeps the
+account active.
+
+Resilience chain: Brevo (server) → FormSubmit browser fallback (when
+reachable) → mail-app / WhatsApp / call buttons. The sheet logger runs
+independently of all mail providers.
