@@ -244,3 +244,21 @@ The confirmation screen always states which relay answered, and the
 **Show delivery details** link lists every attempt (`company relay`, `formsubmit
 (multipart)`, `formsubmit (json)`) with its HTTP status and the relay's own
 message — that is the fastest way to see what your network is doing.
+
+### Known issue: FormSubmit global outage (2026-12-07 → at least 2027-01-01)
+
+Third-party monitoring and independent health checks report formsubmit.co
+unreachable (HTTP 521, then DNS `Could not resolve host` on 2026-12-30 and
+`ERR_NAME_NOT_RESOLVED` on 2027-01-01). Messages POSTed while the relay is
+down are **never queued** by FormSubmit — they do not arrive later.
+
+This site compensates: failed deliveries are queued in the visitor's tab and
+retried automatically (`drainQueue`), so bookings auto-send when FormSubmit
+recovers. The sheet logger is unaffected (it never touches FormSubmit).
+
+**Drop-in alternative with identical behavior, verified live:** set
+`WEB3FORMS_KEY` in the host env (one free key from web3forms.com). Mails go
+through the site's own backend to `MAIL_TO`/the key's inbox — no activation,
+no ad-blocker surface, no FormSubmit dependency. Customer PDF confirmations
+stay unsupported in this mode, exactly as with FormSubmit-only. FormSubmit
+remains the automatic browser fallback once it is reachable again.
