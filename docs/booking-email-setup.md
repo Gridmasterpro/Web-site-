@@ -39,6 +39,57 @@ and reports **exactly** what happened — no guessing:
 
 Nothing is ever reported as "sent" unless a relay confirmed it.
 
+---
+
+## Recommended setup: FormSubmit-only (mail) + own backend (sheet)
+
+Chosen configuration for this site (decided 2027-01-01): **FormSubmit delivers
+the mails; the site's own backend only logs bookings to the Google Sheet.**
+
+### Environment variables on the host (Vercel → Settings → Environment Variables)
+
+| Variable | Keep/Remove | Why |
+|---|---|---|
+| `GOOGLE_SHEETS_WEBHOOK_URL` | **KEEP** (must end in `/exec`) | The backend logs the booking to the sheet |
+| `GOOGLE_SHEETS_SECRET` | **KEEP** | Shared secret the Apps Script checks |
+| `TURNSTILE_SECRET` | **KEEP** | Server-side human check (fail-closed) |
+| `VITE_TURNSTILE_SITE_KEY` | **KEEP** (+ **redeploy** after changing — build-time) | Renders the Turnstile widget |
+| `BREVO_API_KEY` / `RESEND_API_KEY` / `SENDGRID_API_KEY` / `WEB3FORMS_KEY` / `MAIL_WEBHOOK_URL` | **REMOVE** (or leave empty) | With no provider the relay answers 501 after logging the sheet, and the browser goes straight to FormSubmit |
+| `MAIL_TO` / `MAIL_FROM` | optional | Unused without a provider |
+
+### How a booking then flows
+
+1. Browser POSTs to `/api/booking` → backend validates + verifies Turnstile →
+   writes the sheet row → answers `501 {configured:false, logged:true}`.
+2. The browser immediately POSTs the same booking to
+   `https://formsubmit.co/ajax/contactgridmaster@gmail.com` (multipart first —
+   no CORS preflight — then JSON) → the mail lands in the company inbox.
+3. The receipt screen reports each stage honestly.
+
+### Requirements for this mode
+
+- **Vercel Deployment Protection must be OFF** (Settings → Deployment
+  Protection → Vercel Authentication → Disabled). If it is on, *every* request
+  — including `/api/booking` — is answered by a Vercel login page with a
+  bare HTTP 403 before the app's code ever runs. That is a message-less 403;
+  the app's own 403s always carry a JSON explanation.
+- **FormSubmit activation**: the one-time "Activate Form" mail to
+  `contactgridmaster@gmail.com` must have been clicked (already done for this
+  inbox — FormSubmit deliveries were received on 2026-12-26).
+- **The visitor's browser must reach `formsubmit.co`**: ad-blockers / privacy
+  extensions that block it produce the "Blocked" line on the receipt. The
+  mail-app / WhatsApp / Call fallback buttons always work.
+- **Expectation**: FormSubmit can only mail the company inbox. Customer
+  thank-you mails with the attached PDF receipt are **not** possible in this
+  mode; the customer still gets the receipt via the in-browser download.
+
+### Verify
+
+- Public config: `https://<production-domain>/api/booking-health` → JSON with
+  `sheetLogging` set/valid and `mailRelay.configured: false`.
+- Live pipeline (needs `HEALTH_CHECK_KEY`): add `?selftest=1&key=...`
+  (`&fulltest=1` sends one labelled test booking through every stage).
+
 ### 📄 The PDF receipt
 
 * On the confirmation screen the customer can **Download Official Receipt
